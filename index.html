@@ -625,18 +625,38 @@ const state = {
 };
 
 /* ---------- API ---------- */
+const android = window.StarlinkNative;
+let androidRequest;
+if (android) {
+  const pending = new Map();
+  let requestId = 0;
+  android.onmessage = ({ data }) => {
+    const { id, result } = JSON.parse(data);
+    pending.get(id)?.(result);
+    pending.delete(id);
+  };
+  androidRequest = (kind, args = {}) => new Promise(resolve => {
+    const id = ++requestId;
+    pending.set(id, resolve);
+    android.postMessage(JSON.stringify({ id, kind, ...args }));
+  });
+}
 async function api(cmd, { method = 'GET', body = null, query = '' } = {}) {
   const headers = {};
   if (method === 'POST') { headers['X-Starlink-Debug'] = '1'; headers['Content-Type'] = 'application/json'; }
   const t0 = performance.now();
   let res, j;
-  try {
-    res = await fetch(`api.php?cmd=${encodeURIComponent(cmd)}${query}`, { method, headers, body: body ? JSON.stringify(body) : null, cache: 'no-store' });
-  } catch (e) {
-    throw { error: t('err.noApi'), hint: String(e) };
+  if (android) {
+    j = await androidRequest('api', { cmd, method, body, params: Object.fromEntries(new URLSearchParams(query)) });
+  } else {
+    try {
+      res = await fetch(`api.php?cmd=${encodeURIComponent(cmd)}${query}`, { method, headers, body: body ? JSON.stringify(body) : null, cache: 'no-store' });
+    } catch (e) {
+      throw { error: t('err.noApi'), hint: String(e) };
+    }
+    try { j = await res.json(); }
+    catch (e) { throw { error: t('err.notJson', { status: res.status }) }; }
   }
-  try { j = await res.json(); }
-  catch (e) { throw { error: t('err.notJson', { status: res.status }) }; }
   recordCall(cmd, j, performance.now() - t0);
   if (!j.ok) throw j;
   return j;
@@ -739,7 +759,16 @@ function toast(msg, cls = '') {
   document.body.appendChild(t); setTimeout(() => t.remove(), 5000);
 }
 function banner(html, cls = '') { const b = $('#banner'); if (!html) { b.style.display = 'none'; return; } b.className = cls; b.innerHTML = html; b.style.display = 'block'; }
-function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+async function download(name, text) {
+  if (android) {
+    const result = await androidRequest('export', { name, text });
+    if (!result.ok) toast(result.error, 'bad');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 
 /* ---------- status helpers ---------- */
 function getStatusObj(data) { return data?.dishGetStatus || data; }
@@ -1308,20 +1337,23 @@ function renderProbe(p) {
   const row = (label, ok, txt) => `<tr><td>${esc(label)}</td><td>${chip(ok ? t('common.ok') : t('common.missing'), ok ? 'ok' : 'bad')} <span class="muted">${esc(txt || '')}</span></td></tr>`;
   $('#probe').className = '';
   $('#probe').innerHTML = `<table class="kv">
-    ${row('grpcurl', !!g.path, g.path ? `${g.path}${g.version ? ' · ' + g.version.split('\n')[0] : ''}` : 'brew install grpcurl')}
+    ${p.android ? row('gRPC', true, 'Android') : row('grpcurl', !!g.path, g.path ? `${g.path}${g.version ? ' · ' + g.version.split('\n')[0] : ''}` : 'brew install grpcurl')}
     ${row(t('probe.dishTcp') + ' ' + p.dish.host, p.dish.tcp.ok, p.dish.tcp.ok ? p.dish.tcp.ms + ' ms' : p.dish.tcp.error)}
     ${row(t('probe.routerTcp') + ' ' + p.router.host, p.router.tcp.ok, p.router.tcp.ok ? p.router.tcp.ms + ' ms' : t('probe.routerUnreachable'))}
     ${row(t('probe.internet') + ' 1.1.1.1:443', p.internet.tcp.ok, p.internet.tcp.ok ? p.internet.tcp.ms + ' ms' : p.internet.tcp.error)}
     ${row(t('probe.dns'), p.internet.dns, p.internet.dns ? t('probe.resolves') : t('probe.notResolving'))}
-    <tr><td>PHP</td><td>${esc(p.php)} · ${esc(p.server_time)}</td></tr></table>`;
-  if (!g.path) banner(`<strong>${esc(t('probe.noGrpcurlTitle'))}</strong><div class="hint">${t('probe.noGrpcurlHint')}</div>`, 'warn');
+    <tr><td>${p.android ? 'Android' : 'PHP'}</td><td>${esc(p.android || p.php)} · ${esc(p.server_time)}</td></tr></table>`;
+  if (!p.android && !g.path) banner(`<strong>${esc(t('probe.noGrpcurlTitle'))}</strong><div class="hint">${t('probe.noGrpcurlHint')}</div>`, 'warn');
 }
 function schedule() {
   clearInterval(state.timer);
   const ms = +$('#interval').value; if (!ms) return;
+  let polling = false;
   state.timer = setInterval(async () => {
+    if (android && (polling || document.hidden)) return;
+    polling = true;
     state.tick++;
-    await refreshStatus();
+    try { await refreshStatus(); } finally { polling = false; }
     const tab = activeTab();
     if (tab === 'history' || state.tick % Math.max(1, Math.round(60000 / ms)) === 0) refreshHistory();
     if (tab === 'obstruction' && state.tick % Math.max(1, Math.round(60000 / ms)) === 0) refreshObstruction();
@@ -1520,6 +1552,15 @@ $('#histSamples').addEventListener('change', refreshHistory);
 $$('[data-action]').forEach(b => b.addEventListener('click', () => runAction(b.dataset.action)));
 $('#btnDecode').addEventListener('click', () => decodeDebug($('#debugInput').value));
 $('#debugFile').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { $('#debugInput').value = t; decodeDebug(t); }); });
+if (android) $('#debugFile').addEventListener('click', async e => {
+  e.preventDefault();
+  const result = await androidRequest('import');
+  if (!result.ok) toast(result.error, 'bad');
+  else if (typeof result.data.text === 'string') {
+    $('#debugInput').value = result.data.text;
+    decodeDebug(result.data.text);
+  }
+});
 $('#btnUseLive').addEventListener('click', () => { const live = { ...(state.status || {}), ...(state.deviceInfo || {}), ...(state.context || {}), ...(state.history || {}) }; $('#debugInput').value = JSON.stringify(live, null, 2); decodeDebug($('#debugInput').value); });
 $('#treeSearch').addEventListener('input', renderTree);
 $('#btnExpand').addEventListener('click', () => $$('#tree details').forEach(d => d.open = true));
@@ -1535,7 +1576,17 @@ $('#btnRawSend').addEventListener('click', async () => {
   catch (e) { showRaw(e, t('raw.failedAfter', { ms: Math.round(performance.now() - t0) })); }
 });
 $('#rawList').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (!d) return; const c = state.calls[+d.dataset.i]; showRaw(c.res, `${c.cmd} · ${c.t.toLocaleTimeString()} · ${c.ms} ms`); });
-$('#btnCopyRaw').addEventListener('click', () => navigator.clipboard?.writeText($('#rawOut').textContent).then(() => toast(t('raw.copied'), 'ok')));
+$('#btnCopyRaw').addEventListener('click', async () => {
+  const text = $('#rawOut').textContent;
+  if (android) {
+    const result = await androidRequest('copy', { text });
+    if (!result.ok) { toast(result.error, 'bad'); return; }
+  } else {
+    if (!navigator.clipboard) return;
+    await navigator.clipboard.writeText(text);
+  }
+  toast(t('raw.copied'), 'ok');
+});
 $('#theme').addEventListener('change', () => setTheme($('#theme').value));
 $('#lang').addEventListener('change', () => setLang($('#lang').value));
 // In Auto mode, follow the OS switching between light and dark.

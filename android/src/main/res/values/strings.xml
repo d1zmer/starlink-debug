@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Starlink Debug</string>
+    <string name="update_webview">Update Android System WebView or Chrome to open Starlink Debug.</string>
+</resources>
