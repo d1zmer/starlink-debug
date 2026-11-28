@@ -55,6 +55,8 @@ Also:
 The APK includes the dashboard and talks directly to the dish and router over the Starlink
 network. It requires Android 8.0 or later with an up-to-date Android System WebView or Chrome.
 Join your Starlink Wi-Fi before opening the app. In Bypass Mode, see *Troubleshooting* below.
+The dashboard opens after the app can read the dish's status. Until then, the connection
+screen retries automatically and offers an Exit button.
 
 Use JDK 17 and Android SDK 35 with `ANDROID_HOME` set. Run this command from the repository root.
 

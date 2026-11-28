@@ -85,6 +85,7 @@ public final class MainActivity extends Activity {
         var settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setUseWideViewPort(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         webView.setWebViewClient(new WebViewClient() {
@@ -115,6 +116,7 @@ public final class MainActivity extends Activity {
                         int id = requestId.getAsInt();
                         switch (DashboardApi.string(input, "kind")) {
                             case "api" -> worker.execute(() -> respond(reply, id, api.handle(input)));
+                            case "exit" -> finishAndRemoveTask();
                             case "import" -> chooseDocument(id, null, null, reply);
                             case "export" -> chooseDocument(id, DashboardApi.string(input, "name"),
                                     DashboardApi.string(input, "text"), reply);
