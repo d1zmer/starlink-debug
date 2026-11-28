@@ -72,6 +72,10 @@ test('fits the Android dashboard and tabs on a narrow phone with long device dat
     }));
     expect(fit, tab).toEqual({ page: true, tabs: true });
   }
+
+  await page.setViewportSize({ width: 720, height: 360 });
+  await page.locator('[data-tab="router"]').click();
+  expect(await page.locator('#dashboard').evaluate(dashboard => dashboard.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('confirms Android GPS inline and keeps the dashboard visible during a brief connection interruption', async ({ page }) => {

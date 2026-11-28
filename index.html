@@ -280,6 +280,7 @@
   #gpsConfirm p { margin: 0 0 12px; color: var(--muted); }
   #gpsConfirm button { min-height: 48px; }
   .android .toast { max-width: min(380px, calc(100vw - 32px)); overflow-wrap: anywhere; animation: none; }
+  .android :is(#histStats, #outages, #routerClients, #stResults, #tree) { overflow-x: auto; }
   @media (max-width: 600px) {
     .android header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
     .android .brand small { display: none; }
@@ -294,7 +295,6 @@
     .android :is(.kpi .v, .switch-row, .chip, .tree, .card) { overflow-wrap: anywhere; }
     .android :is(.kpi .v, table.kv .nowrap, table.kv td:last-child, table.kv td:last-child .chip) { white-space: normal; }
     .android table.kv { table-layout: fixed; }
-    .android :is(#histStats, #outages, #routerClients, #stResults, #tree) { overflow-x: auto; }
     .android table.list { overflow-wrap: normal; }
     .android table.list td { overflow-wrap: anywhere; }
     .android .tree details > :is(.children, .leaf) { margin-left: 6px; padding-left: 6px; }
