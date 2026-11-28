@@ -1,8 +1,8 @@
 # Starlink Local Debug
 
-A self-hosted dashboard for your Starlink dish and Wi-Fi router. It runs on your own computer
-(any machine with PHP) and talks directly to the dish's local gRPC interface on
-`192.168.100.1:9200` — nothing goes through Starlink's servers or any third-party service.
+A local dashboard for your Starlink dish and Wi-Fi router. Run the web version on a computer
+with PHP or install the Android app on your phone. Both talk to the dish's local gRPC interface
+on `192.168.100.1:9200`.
 
 ![Overview tab (dark theme)](docs/overview-dark.png)
 
@@ -50,7 +50,25 @@ Also:
 
 <img src="docs/guide-ukrainian.png" alt="About-this-tab panel in Ukrainian" width="720">
 
-## Requirements
+## Android
+
+The APK includes the dashboard and talks directly to the dish and router over the Starlink
+network. It requires Android 8.0 or later with an up-to-date Android System WebView or Chrome.
+Join your Starlink Wi-Fi before opening the app. In Bypass Mode, see *Troubleshooting* below.
+The dashboard opens after the app can read the dish's status. Until then, the connection
+screen retries automatically and offers an Exit button.
+
+Use JDK 17 and Android SDK 35 with `ANDROID_HOME` set. Run this command from the repository root.
+
+```sh
+./android/gradlew -p android testDebugUnitTest assembleDebug
+```
+
+Open `android/build/outputs/apk/debug/starlink-debug-debug.apk` on the phone or install it
+with `adb install -r android/build/outputs/apk/debug/starlink-debug-debug.apk`.
+The app saves exported snapshots to the location you choose in Android's file picker.
+
+## Web requirements
 
 - **PHP 8.1+** with `proc_open` enabled (MAMP, the built-in PHP server, Apache/nginx + PHP-FPM, …).
 - **[grpcurl](https://github.com/fullstorydev/grpcurl)** — a single binary that speaks gRPC.
@@ -145,7 +163,8 @@ Add an entry to `I18N.languages` in `i18n.js` and a block of strings in each `i1
 
 ## Tests
 
-Three layers, all runnable without Starlink hardware:
+The web suite runs without Starlink hardware. The Android build command above also runs a gRPC
+test against a simulated Starlink device.
 
 | Command | What it checks | Needs |
 |---|---|---|

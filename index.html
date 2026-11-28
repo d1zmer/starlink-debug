@@ -9,6 +9,7 @@
 <script>
   /* Apply the saved theme before first paint to avoid a flash. */
   try { const m = localStorage.getItem('sld.theme'); if (m === 'light' || m === 'dark') document.documentElement.dataset.theme = m; } catch (e) {}
+  if (window.StarlinkNative) document.documentElement.classList.add('android', 'android-disconnected');
 </script>
 <style>
   :root {
@@ -265,9 +266,48 @@
   .st-status .hint { flex-basis: 100%; }
   #stResults td:first-child { font-family: var(--sans); }
   @media (max-width: 600px) { main { padding: 12px; } header { padding: 10px 12px; } .kpi .v { font-size: 19px; } .st-tile .v { font-size: 20px; } .st-node { min-width: 64px; } .st-tile .l { font-size: 11px; } }
+  html.android { overflow-x: hidden; overflow-x: clip; }
+  #androidConnection { display: none; }
+  .android-disconnected #dashboard, .android-disconnected .toast, .android-disconnected #tip { display: none; }
+  .android-disconnected #androidConnection {
+    display: grid; min-height: 100vh; align-content: center; justify-items: center;
+    gap: 24px; padding: 24px; text-align: center;
+  }
+  #androidConnection h1 { max-width: 19ch; margin: 0; font-size: 26px; line-height: 1.2; }
+  #androidExit { min-width: 112px; min-height: 48px; }
+  #gpsConfirm { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+  #gpsConfirm h4 { margin: 0 0 4px; font-size: 15px; }
+  #gpsConfirm p { margin: 0 0 12px; color: var(--muted); }
+  #gpsConfirm button { min-height: 48px; }
+  .android .toast { max-width: min(380px, calc(100vw - 32px)); overflow-wrap: anywhere; animation: none; }
+  .android :is(#histStats, #outages, #routerClients, #stResults, #tree) { overflow-x: auto; }
+  @media (max-width: 600px) {
+    .android header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
+    .android .brand small { display: none; }
+    .android .menu-wrap { grid-area: 1 / 2; }
+    .android .menu-wrap > button { min-width: 48px; min-height: 48px; }
+    .android .conn { grid-column: 1 / -1; flex-wrap: wrap; }
+    .android nav.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px 12px; }
+    .android nav.tabs button { min-height: 48px; padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; }
+    .android nav.tabs .guide-btn { justify-content: center; margin: 0; }
+    .android .grid { grid-template-columns: minmax(0, 1fr); }
+    .android .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .android :is(.kpi .v, .switch-row, .chip, .tree, .card) { overflow-wrap: anywhere; }
+    .android :is(.kpi .v, table.kv .nowrap, table.kv td:last-child, table.kv td:last-child .chip) { white-space: normal; }
+    .android table.kv { table-layout: fixed; }
+    .android table.list { overflow-wrap: normal; }
+    .android table.list td { overflow-wrap: anywhere; }
+    .android .tree details > :is(.children, .leaf) { margin-left: 6px; padding-left: 6px; }
+    .android :is(select, input) { max-width: 100%; }
+  }
 </style>
 </head>
 <body>
+<section id="androidConnection" lang="en" aria-labelledby="androidConnectionTitle">
+  <h1 id="androidConnectionTitle">Connect to Starlink to continue…</h1>
+  <button id="androidExit" type="button">Exit</button>
+</section>
+<div id="dashboard">
 <header>
   <div class="brand">Starlink Local Debug <small>· 192.168.100.1</small></div>
   <div class="conn"><span class="dot" id="dot"></span><span id="connState">connecting…</span><span class="stamp" id="stamp"></span></div>
@@ -341,6 +381,14 @@
         <button type="button" id="gpsSwitch" class="switch" role="switch" aria-checked="false" aria-labelledby="gpsSwitchLabel" aria-describedby="gpsSwitchState" disabled><span class="knob"></span></button>
         <span id="gpsSwitchLabel" data-i18n="gps.label">GPS</span>
         <span id="gpsSwitchState" class="switch-state"></span>
+      </div>
+      <div id="gpsConfirm" role="group" aria-labelledby="gpsConfirmTitle" aria-describedby="gpsConfirmBody" hidden>
+        <h4 id="gpsConfirmTitle"></h4>
+        <p id="gpsConfirmBody"></p>
+        <div class="dlg-actions">
+          <button id="gpsCancel" type="button" data-i18n="dlg.cancel">Cancel</button>
+          <button id="gpsAccept" type="button"></button>
+        </div>
       </div>
       <div class="switch-row">
         <button type="button" id="stowSwitch" class="switch warn" role="switch" aria-checked="false" aria-labelledby="stowSwitchLabel" aria-describedby="stowSwitchState" disabled><span class="knob"></span></button>
@@ -462,6 +510,7 @@
 </section>
 
 </main>
+</div>
 
 <script src="i18n.js"></script>
 <script src="i18n-help.js"></script>
@@ -625,19 +674,39 @@ const state = {
 };
 
 /* ---------- API ---------- */
+const android = window.StarlinkNative;
+let androidRequest;
+if (android) {
+  const pending = new Map();
+  let requestId = 0;
+  android.onmessage = ({ data }) => {
+    const { id, result } = JSON.parse(data);
+    pending.get(id)?.(result);
+    pending.delete(id);
+  };
+  androidRequest = (kind, args = {}) => new Promise(resolve => {
+    const id = ++requestId;
+    pending.set(id, resolve);
+    android.postMessage(JSON.stringify({ id, kind, ...args }));
+  });
+}
 async function api(cmd, { method = 'GET', body = null, query = '' } = {}) {
   const headers = {};
   if (method === 'POST') { headers['X-Starlink-Debug'] = '1'; headers['Content-Type'] = 'application/json'; }
   const t0 = performance.now();
   let res, j;
-  try {
-    res = await fetch(`api.php?cmd=${encodeURIComponent(cmd)}${query}`, { method, headers, body: body ? JSON.stringify(body) : null, cache: 'no-store' });
-  } catch (e) {
-    throw { error: t('err.noApi'), hint: String(e) };
+  if (android) {
+    j = await androidRequest('api', { cmd, method, body, params: Object.fromEntries(new URLSearchParams(query)) });
+  } else {
+    try {
+      res = await fetch(`api.php?cmd=${encodeURIComponent(cmd)}${query}`, { method, headers, body: body ? JSON.stringify(body) : null, cache: 'no-store' });
+    } catch (e) {
+      throw { error: t('err.noApi'), hint: String(e) };
+    }
+    try { j = await res.json(); }
+    catch (e) { throw { error: t('err.notJson', { status: res.status }) }; }
   }
-  try { j = await res.json(); }
-  catch (e) { throw { error: t('err.notJson', { status: res.status }) }; }
-  recordCall(cmd, j, performance.now() - t0);
+  if (!android || cmd !== 'status' || j.ok) recordCall(cmd, j, performance.now() - t0);
   if (!j.ok) throw j;
   return j;
 }
@@ -739,7 +808,16 @@ function toast(msg, cls = '') {
   document.body.appendChild(t); setTimeout(() => t.remove(), 5000);
 }
 function banner(html, cls = '') { const b = $('#banner'); if (!html) { b.style.display = 'none'; return; } b.className = cls; b.innerHTML = html; b.style.display = 'block'; }
-function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+async function download(name, text) {
+  if (android) {
+    const result = await androidRequest('export', { name, text });
+    if (!result.ok) toast(result.error, 'bad');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 
 /* ---------- status helpers ---------- */
 function getStatusObj(data) { return data?.dishGetStatus || data; }
@@ -1266,15 +1344,47 @@ function showRaw(obj, meta = '') { $('#rawOut').textContent = JSON.stringify(obj
 
 /* ---------- refresh loop ---------- */
 const activeTab = () => $('#tabs button.active').dataset.tab;
-async function refreshStatus() {
+const androidDisconnected = () => document.documentElement.classList.contains('android-disconnected');
+let androidStatusRequest, androidStatusMisses = 0;
+function refreshStatus() {
+  if (!android) return readStatus();
+  return androidStatusRequest ??= readStatus().finally(() => { androidStatusRequest = null; });
+}
+async function readStatus() {
+  let status;
   try {
-    const r = await api('status');
-    state.status = r.data; state.lastOk = Date.now(); state.unreachable = false;
-    renderOverview(getStatusObj(r.data)); banner('');
+    status = (await api('status')).data;
   } catch (e) {
     state.unreachable = true; $('#dot').className = 'dot bad'; $('#connState').textContent = t('conn.unreachable');
-    banner(`<strong>${esc(e.error || t('err.requestFailed'))}</strong><div class="hint">${esc(e.hint || '')}</div>`);
+    if (!android) {
+      banner(`<strong>${esc(e.error || t('err.requestFailed'))}</strong><div class="hint">${esc(e.hint || '')}</div>`);
+    } else if (!androidDisconnected() && !swState.gps?.pending) {
+      // Keep the dashboard steady through a brief interruption while the dish applies GPS changes.
+      if (++androidStatusMisses === 1) {
+        $('#connState').textContent = t('conn.connecting');
+        setTimeout(refreshStatus, 1500);
+      } else {
+        if (!$('#gpsConfirm').hidden) $('#gpsCancel').click();
+        if ($('#confirmDlg').open) $('#confirmDlg').close('cancel');
+        hideTip();
+        document.documentElement.classList.add('android-disconnected');
+        $('#androidExit').focus();
+        schedule();
+      }
+    }
+    return false;
   }
+  androidStatusMisses = 0;
+  state.status = status; state.lastOk = Date.now(); state.unreachable = false;
+  const reconnecting = androidDisconnected();
+  if (reconnecting) document.documentElement.classList.remove('android-disconnected');
+  renderOverview(getStatusObj(status)); banner('');
+  if (reconnecting) {
+    fillPresets(); probe();
+    if (activeTab() === 'speedtest') renderSpeedtest();
+    schedule();
+  }
+  return true;
 }
 async function refreshHistory() {
   const n = $('#histSamples').value;
@@ -1308,20 +1418,26 @@ function renderProbe(p) {
   const row = (label, ok, txt) => `<tr><td>${esc(label)}</td><td>${chip(ok ? t('common.ok') : t('common.missing'), ok ? 'ok' : 'bad')} <span class="muted">${esc(txt || '')}</span></td></tr>`;
   $('#probe').className = '';
   $('#probe').innerHTML = `<table class="kv">
-    ${row('grpcurl', !!g.path, g.path ? `${g.path}${g.version ? ' · ' + g.version.split('\n')[0] : ''}` : 'brew install grpcurl')}
+    ${p.android ? row('gRPC', true, 'Android') : row('grpcurl', !!g.path, g.path ? `${g.path}${g.version ? ' · ' + g.version.split('\n')[0] : ''}` : 'brew install grpcurl')}
     ${row(t('probe.dishTcp') + ' ' + p.dish.host, p.dish.tcp.ok, p.dish.tcp.ok ? p.dish.tcp.ms + ' ms' : p.dish.tcp.error)}
     ${row(t('probe.routerTcp') + ' ' + p.router.host, p.router.tcp.ok, p.router.tcp.ok ? p.router.tcp.ms + ' ms' : t('probe.routerUnreachable'))}
     ${row(t('probe.internet') + ' 1.1.1.1:443', p.internet.tcp.ok, p.internet.tcp.ok ? p.internet.tcp.ms + ' ms' : p.internet.tcp.error)}
     ${row(t('probe.dns'), p.internet.dns, p.internet.dns ? t('probe.resolves') : t('probe.notResolving'))}
-    <tr><td>PHP</td><td>${esc(p.php)} · ${esc(p.server_time)}</td></tr></table>`;
-  if (!g.path) banner(`<strong>${esc(t('probe.noGrpcurlTitle'))}</strong><div class="hint">${t('probe.noGrpcurlHint')}</div>`, 'warn');
+    <tr><td>${p.android ? 'Android' : 'PHP'}</td><td>${esc(p.android || p.php)} · ${esc(p.server_time)}</td></tr></table>`;
+  if (!p.android && !g.path) banner(`<strong>${esc(t('probe.noGrpcurlTitle'))}</strong><div class="hint">${t('probe.noGrpcurlHint')}</div>`, 'warn');
 }
 function schedule() {
   clearInterval(state.timer);
-  const ms = +$('#interval').value; if (!ms) return;
+  const ms = androidDisconnected() ? 5000 : +$('#interval').value; if (!ms) return;
+  let polling = false;
   state.timer = setInterval(async () => {
+    if (android && (polling || document.hidden || swState.gps?.pending)) return;
+    polling = true;
     state.tick++;
-    await refreshStatus();
+    try {
+      if (androidDisconnected()) { await refreshAll(); return; }
+      if (!(await refreshStatus()) && android) return;
+    } finally { polling = false; }
     const tab = activeTab();
     if (tab === 'history' || state.tick % Math.max(1, Math.round(60000 / ms)) === 0) refreshHistory();
     if (tab === 'obstruction' && state.tick % Math.max(1, Math.round(60000 / ms)) === 0) refreshObstruction();
@@ -1330,7 +1446,7 @@ function schedule() {
   }, ms);
 }
 async function refreshAll() {
-  await refreshStatus();
+  if (!(await refreshStatus()) && android) return;
   refreshExtras(); refreshHistory();
   if (activeTab() === 'obstruction') refreshObstruction();
   if (activeTab() === 'router') refreshRouter();
@@ -1406,11 +1522,33 @@ function confirmDialog({ title, body, ok, danger = true }) {
   });
 }
 $('#confirmDlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); }); // click outside = cancel
+function confirmAndroidGps({ title, body, ok, danger }) {
+  const panel = $('#gpsConfirm'), cancel = $('#gpsCancel'), accept = $('#gpsAccept');
+  if (!panel.hidden) return Promise.resolve(false);
+  $('#gpsConfirmTitle').textContent = title;
+  $('#gpsConfirmBody').textContent = body;
+  accept.textContent = ok;
+  accept.className = danger ? 'danger-solid' : 'primary';
+  panel.hidden = false;
+  return new Promise(resolve => {
+    const settle = confirmed => {
+      panel.hidden = true;
+      panel.onkeydown = cancel.onclick = accept.onclick = null;
+      $('#gpsSwitch').focus({ preventScroll: true });
+      resolve(confirmed);
+    };
+    cancel.onclick = () => settle(false);
+    accept.onclick = () => settle(true);
+    panel.onkeydown = e => { if (e.key === 'Escape') settle(false); };
+    cancel.focus();
+  });
+}
 const ACTION_DLG = { reboot: ['reboot', true], stow: ['stow', true], unstow: ['unstow', false], gps_on: ['gpsOn', false], gps_off: ['gpsOff', true], router_reboot: ['routerReboot', true] };
 function actionDialog(cmd) {
   const d = ACTION_DLG[cmd];
-  return confirmDialog(d ? { title: t(`dlg.${d[0]}.title`), body: t(`dlg.${d[0]}.body`), ok: t(`dlg.${d[0]}.ok`), danger: d[1] }
-                         : { title: `${cmd}?`, body: '', ok: cmd });
+  const confirm = android && (cmd === 'gps_on' || cmd === 'gps_off') ? confirmAndroidGps : confirmDialog;
+  return confirm(d ? { title: t(`dlg.${d[0]}.title`), body: t(`dlg.${d[0]}.body`), ok: t(`dlg.${d[0]}.ok`), danger: d[1] }
+                   : { title: `${cmd}?`, body: '', ok: cmd });
 }
 /** Raw API: anything that isn't a plain read (…get_…, ping_host) may change the device. */
 const rawRiskyKey = req => Object.keys(req || {}).find(k => !/(^|_)get_/.test(k) && k !== 'ping_host');
@@ -1491,14 +1629,20 @@ function exportSnapshot() {
 }
 
 /* ---------- wiring ---------- */
+if (android) {
+  $('#androidExit').addEventListener('click', () => androidRequest('exit'));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAll(); });
+}
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]'); if (!b) return;
   $$('#tabs button[data-tab]').forEach(x => x.classList.toggle('active', x === b));
   $$('section.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'history') { if (state.history) renderHistory(state.history); refreshHistory(); }
-  if (b.dataset.tab === 'obstruction') { if (state.obsGeom) drawObstruction(); if (!state.obstruction) refreshObstruction(); }
-  if (b.dataset.tab === 'router' && !state.router.status) refreshRouter();
-  if (b.dataset.tab === 'speedtest') renderSpeedtest();
+  if (!androidDisconnected()) {
+    if (b.dataset.tab === 'history') { if (state.history) renderHistory(state.history); refreshHistory(); }
+    if (b.dataset.tab === 'obstruction') { if (state.obsGeom) drawObstruction(); if (!state.obstruction) refreshObstruction(); }
+    if (b.dataset.tab === 'router' && !state.router.status) refreshRouter();
+    if (b.dataset.tab === 'speedtest') renderSpeedtest();
+  }
   try { localStorage.setItem('sld.tab', b.dataset.tab); } catch (_) {}
 });
 $('#interval').addEventListener('change', () => { schedule(); try { localStorage.setItem('sld.interval', $('#interval').value); } catch (_) {} });
@@ -1520,6 +1664,15 @@ $('#histSamples').addEventListener('change', refreshHistory);
 $$('[data-action]').forEach(b => b.addEventListener('click', () => runAction(b.dataset.action)));
 $('#btnDecode').addEventListener('click', () => decodeDebug($('#debugInput').value));
 $('#debugFile').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { $('#debugInput').value = t; decodeDebug(t); }); });
+if (android) $('#debugFile').addEventListener('click', async e => {
+  e.preventDefault();
+  const result = await androidRequest('import');
+  if (!result.ok) toast(result.error, 'bad');
+  else if (typeof result.data.text === 'string') {
+    $('#debugInput').value = result.data.text;
+    decodeDebug(result.data.text);
+  }
+});
 $('#btnUseLive').addEventListener('click', () => { const live = { ...(state.status || {}), ...(state.deviceInfo || {}), ...(state.context || {}), ...(state.history || {}) }; $('#debugInput').value = JSON.stringify(live, null, 2); decodeDebug($('#debugInput').value); });
 $('#treeSearch').addEventListener('input', renderTree);
 $('#btnExpand').addEventListener('click', () => $$('#tree details').forEach(d => d.open = true));
@@ -1535,7 +1688,17 @@ $('#btnRawSend').addEventListener('click', async () => {
   catch (e) { showRaw(e, t('raw.failedAfter', { ms: Math.round(performance.now() - t0) })); }
 });
 $('#rawList').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (!d) return; const c = state.calls[+d.dataset.i]; showRaw(c.res, `${c.cmd} · ${c.t.toLocaleTimeString()} · ${c.ms} ms`); });
-$('#btnCopyRaw').addEventListener('click', () => navigator.clipboard?.writeText($('#rawOut').textContent).then(() => toast(t('raw.copied'), 'ok')));
+$('#btnCopyRaw').addEventListener('click', async () => {
+  const text = $('#rawOut').textContent;
+  if (android) {
+    const result = await androidRequest('copy', { text });
+    if (!result.ok) { toast(result.error, 'bad'); return; }
+  } else {
+    if (!navigator.clipboard) return;
+    await navigator.clipboard.writeText(text);
+  }
+  toast(t('raw.copied'), 'ok');
+});
 $('#theme').addEventListener('change', () => setTheme($('#theme').value));
 $('#lang').addEventListener('change', () => setLang($('#lang').value));
 // In Auto mode, follow the OS switching between light and dark.
@@ -1552,12 +1715,12 @@ applyStatic();
 $('#connState').textContent = t('conn.connecting');
 renderTree();
 renderSpeedtest();
-fillPresets();
+if (!android) fillPresets();
 try {
   const iv = localStorage.getItem('sld.interval'); if (iv !== null && $(`#interval option[value="${iv}"]`)) $('#interval').value = iv;
   const tab = localStorage.getItem('sld.tab'); if (tab) $(`#tabs button[data-tab="${tab}"]`)?.click();
 } catch (_) {}
-probe().then(refreshAll).then(schedule);
+(android ? refreshAll() : probe().then(refreshAll)).then(schedule);
 </script>
 </body>
 </html>

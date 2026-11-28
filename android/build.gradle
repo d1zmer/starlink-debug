@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+android {
+    namespace 'io.github.d1zmer.starlinkdebug'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.d1zmer.starlinkdebug'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '1.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+}
+
+abstract class DashboardAssets extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getDashboardFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @Inject
+    abstract FileSystemOperations getFileSystem()
+
+    @TaskAction
+    void copyAssets() {
+        fileSystem.sync {
+            from dashboardFiles
+            into outputDirectory
+        }
+    }
+}
+
+def copyDashboard = tasks.register('copyDashboard', DashboardAssets) {
+    dashboardFiles.from(fileTree(rootDir.parentFile) {
+        include 'index.html', 'i18n.js', 'i18n-fields.js', 'i18n-guide.js', 'i18n-help.js', 'LICENSE'
+    })
+    outputDirectory.set(layout.buildDirectory.dir('generated/dashboard'))
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(copyDashboard, { it.outputDirectory })
+    }
+}
+
+dependencies {
+    def grpcVersion = '1.81.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation "io.grpc:grpc-okhttp:${grpcVersion}"
+    implementation "io.grpc:grpc-protobuf:${grpcVersion}"
+    implementation "io.grpc:grpc-services:${grpcVersion}"
+    implementation 'com.google.code.gson:gson:2.13.2'
+    implementation 'com.google.protobuf:protobuf-java-util:3.25.8'
+
+    testImplementation "io.grpc:grpc-inprocess:${grpcVersion}"
+    testImplementation 'junit:junit:4.13.2'
+}
